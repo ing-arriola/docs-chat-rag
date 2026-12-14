@@ -1,3 +1,4 @@
+import { beginRequest } from "@/lib/activity";
 import { getSessionId } from "@/lib/session";
 import type { ChatMessage, Citation, Health, LibraryDocument } from "@/lib/types";
 
@@ -74,24 +75,47 @@ function mapCitation(row: SourceJson): Citation {
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<Health> {
-  const response = await fetch(`${apiBase()}/health`, { signal, cache: "no-store" });
-  if (!response.ok) throw new ApiError(response.status, "Health check failed");
-  return (await response.json()) as Health;
+  const done = beginRequest();
+  try {
+    const response = await fetch(`${apiBase()}/health`, { signal, cache: "no-store" });
+    if (!response.ok) throw new ApiError(response.status, "Health check failed");
+    return (await response.json()) as Health;
+  } finally {
+    done();
+  }
 }
 
-async function withTransientRetry<T>(run: () => Promise<T>): Promise<T> {
-  let last: unknown;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    try {
-      return await run();
-    } catch (error) {
-      last = error;
-      const retry = error instanceof ApiError && error.status === 503 && attempt < 3;
-      if (!retry) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+const RETRY_BUDGET_MS = 60_000;
+
+function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+// A waking server shows up as a 503 or as a dropped connection (TypeError from
+// fetch). Keep trying for up to a minute instead of giving up after a second,
+// but never retry a deliberate abort or a real 4xx answer.
+function isTransient(error: unknown): boolean {
+  if (isAbort(error)) return false;
+  if (error instanceof ApiError) return error.status === 503 || error.status === 502 || error.status === 504;
+  return error instanceof TypeError;
+}
+
+async function withTransientRetry<T>(run: () => Promise<T>, options: { track?: boolean } = {}): Promise<T> {
+  const done = options.track === false ? () => {} : beginRequest();
+  const startedAt = Date.now();
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await run();
+      } catch (error) {
+        const wait = Math.min(500 * (attempt + 1), 4000);
+        if (!isTransient(error) || Date.now() - startedAt + wait > RETRY_BUDGET_MS) throw error;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
     }
+  } finally {
+    done();
   }
-  throw last;
 }
 
 export async function listDocuments(): Promise<LibraryDocument[]> {
@@ -117,7 +141,7 @@ export async function uploadDocument(file: File): Promise<LibraryDocument> {
     });
     if (!response.ok) throw new ApiError(response.status, await readError(response));
     return mapDocument((await response.json()) as DocumentJson);
-  });
+  }, { track: false });
 }
 
 export async function loadSample(): Promise<LibraryDocument> {

@@ -6,6 +6,7 @@ import { Composer } from "@/components/composer";
 import { MenuIcon } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { useSlowPending } from "@/lib/activity";
 import { ApiError, deleteDocument, getHealth, listDocuments, loadSample, streamChat, uploadDocument } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { apiHost } from "@/lib/format";
@@ -39,6 +40,7 @@ export function Atrium() {
   const fileRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const slow = useSlowPending(4000);
 
   useEffect(() => {
     if (liveMessages === null) return;
@@ -56,7 +58,9 @@ export function Atrium() {
 
     const ping = async () => {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 4000);
+      // The probe only feeds the status dot. It must never give up early on a
+      // slow-but-working server, so the timeout is generous.
+      const timeout = window.setTimeout(() => controller.abort(), 30000);
       try {
         const health = await getHealth(controller.signal);
         if (cancelled) return;
@@ -92,8 +96,11 @@ export function Atrium() {
     };
   }, []);
 
+  const online = link.kind === "ready";
+
   useEffect(() => {
-    if (link.kind !== "ready") return;
+    // Load the library right away. Waiting for the health probe first is what
+    // used to leave the app unusable whenever the probe was slow.
     let cancelled = false;
     listDocuments()
       .then((rows) => {
@@ -110,7 +117,7 @@ export function Atrium() {
     return () => {
       cancelled = true;
     };
-  }, [link.kind, reloadToken]);
+  }, [online, reloadToken]);
 
   async function handleUpload(files: File[]) {
     setDocsError(null);
@@ -179,7 +186,7 @@ export function Atrium() {
 
   async function send(text: string) {
     const question = text.trim();
-    if (!question || streaming || link.kind !== "ready" || link.model === "loading") return;
+    if (!question || streaming) return;
     if (!documents.length) {
       setChatError("Upload a document first, or load the sample note.");
       return;
@@ -243,17 +250,15 @@ export function Atrium() {
   }
 
   const modelLoading = link.kind === "ready" && link.model === "loading";
-  const serverReady = link.kind === "ready" && !modelLoading;
-  const canIndex = link.kind !== "waking" && link.kind !== "model-error";
-  const blocked = !serverReady || uploading || documents.length === 0;
+  // Nothing here waits on the health probe. The server answers (or retries)
+  // each request itself, so a slow probe can never lock the controls.
+  const canIndex = true;
+  const blocked = uploading || documents.length === 0;
   const status = statusCopy(link);
 
   let placeholder = "Ask about your documents";
-  if (link.kind === "waking" || link.kind === "connecting") placeholder = "Waiting for the server…";
-  else if (link.kind === "database") placeholder = "Waiting for the database…";
-  else if (link.kind === "model-error") placeholder = "The embedding model is unavailable";
-  else if (modelLoading) placeholder = "Preparing the embedding model…";
-  else if (!documents.length) placeholder = "Add a document to ask a question";
+  if (!documents.length) placeholder = "Add a document to ask a question";
+  else if (modelLoading) placeholder = "Ask about your documents (the model is still warming up)";
 
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
@@ -280,10 +285,15 @@ export function Atrium() {
       />
       <section className="relative flex min-w-0 flex-1 flex-col">
         <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_at_top,var(--glow),transparent_68%)]" />
-        {link.kind === "waking" ? (
+        {slow ? (
           <Notice
-            title="The server is waking up."
-            body="This demo runs on a free web service that sleeps after about 15 minutes idle, so the first response can take about a minute."
+            title="Waiting for the server."
+            body="This demo runs on a free web service that can sleep when idle, so a request can take up to a minute. You can keep using the page. This message goes away as soon as the server answers."
+          />
+        ) : link.kind === "waking" ? (
+          <Notice
+            title="Could not reach the server yet."
+            body="Atrium keeps retrying in the background. If this stays, check your connection or reload the page."
           />
         ) : null}
         {link.kind === "database" ? (
@@ -375,7 +385,7 @@ function statusCopy(link: LinkState): { label: string; tone: "ok" | "warn" | "mu
     case "connecting":
       return { label: "Connecting", tone: "muted" };
     case "waking":
-      return { label: "Waking server", tone: "warn" };
+      return { label: "Reconnecting", tone: "warn" };
     case "database":
       return { label: "Database waking", tone: "warn" };
     case "model-error":
