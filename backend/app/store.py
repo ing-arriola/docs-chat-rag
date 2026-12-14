@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Protocol
 from uuid import UUID, uuid4
 
@@ -12,6 +13,7 @@ from psycopg_pool import ConnectionPool
 
 from app.embeddings import EMBEDDING_DIM, default_embedder
 from app.models import ChunkDraft, DocumentRecord, Hit
+from app.retry import call_with_retry
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +87,7 @@ class DocumentLimitError(Exception):
 
 
 _pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
 
 
 def database_ready() -> bool:
@@ -92,6 +95,11 @@ def database_ready() -> bool:
 
 
 def init_pool(database_url: str) -> None:
+    with _pool_lock:
+        _init_pool_locked(database_url)
+
+
+def _init_pool_locked(database_url: str) -> None:
     global _pool
     if _pool is not None:
         return
@@ -116,9 +124,32 @@ def init_pool(database_url: str) -> None:
 
 def close_pool() -> None:
     global _pool
-    if _pool is not None:
-        _pool.close()
-        _pool = None
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+
+
+def ensure_database(database_url: str) -> None:
+    """Open the pool, waiting through a Neon cold start instead of failing at once.
+
+    `/health` does not call this. The keep-warm ping must not wake Neon.
+    """
+
+    def attempt() -> None:
+        with _pool_lock:
+            created = _pool is None
+            _init_pool_locked(database_url)
+            if created:
+                _migrate_locked()
+        _ping()
+
+    call_with_retry(attempt, on_error=close_pool)
+
+
+def _ping() -> None:
+    with _connection() as conn:
+        conn.execute("SELECT 1")
 
 
 def _configure(conn: object) -> None:
@@ -134,6 +165,11 @@ def _connection():
 
 
 def migrate() -> None:
+    with _pool_lock:
+        _migrate_locked()
+
+
+def _migrate_locked() -> None:
     with _connection() as conn:
         for statement in SCHEMA:
             conn.execute(statement)
@@ -225,6 +261,26 @@ def insert_document(
 ) -> DocumentRecord:
     embedder = embedder or default_embedder()
     vectors = embedder.embed_documents([chunk.content for chunk in chunks])
+    return insert_prepared(
+        session_id,
+        filename,
+        size_bytes,
+        chunks,
+        vectors,
+        max_documents=max_documents,
+    )
+
+
+def insert_prepared(
+    session_id: str,
+    filename: str,
+    size_bytes: int,
+    chunks: list[ChunkDraft],
+    vectors: list[list[float]],
+    *,
+    max_documents: int,
+) -> DocumentRecord:
+    """Store chunks whose vectors were computed earlier. Does not embed."""
     if len(vectors) != len(chunks):
         raise RuntimeError("Embedding count did not match the chunk count.")
     for vector in vectors:

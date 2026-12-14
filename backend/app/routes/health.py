@@ -19,6 +19,8 @@ def root() -> dict[str, str]:
 
 @router.get("/health", response_model=HealthOut)
 def health(request: Request) -> HealthOut:
+    # Do not query Postgres here. The keep-warm job calls this every 10 minutes,
+    # and a query would wake Neon's free compute. Real requests retry the connection.
     if settings.atrium_testing:
         database = "skipped"
         model = "skipped"

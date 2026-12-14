@@ -14,12 +14,14 @@ from app.deps import library_session, upload_session
 from app.files import ALLOWED_EXTENSIONS, extension_of, safe_filename
 from app.models import DocumentRecord
 from app.parsing import parse_document
+from app.sample_index import prepared_sample
 from app.schemas import DocumentOut
 from app.store import (
     DocumentLimitError,
     delete_document,
     find_by_filename,
     insert_document,
+    insert_prepared,
     list_documents,
 )
 
@@ -119,6 +121,29 @@ async def load_sample(
     existing = await asyncio.to_thread(find_by_filename, session_id, SAMPLE_FILENAME)
     if existing:
         return _out(existing)
+    prepared = prepared_sample()
+    if prepared is not None:
+        data, chunks, vectors = prepared
+        try:
+            document = await asyncio.to_thread(
+                insert_prepared,
+                session_id,
+                SAMPLE_FILENAME,
+                len(data),
+                chunks,
+                vectors,
+                max_documents=settings.max_documents_per_session,
+            )
+        except DocumentLimitError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"This session already has {exc.limit} documents. "
+                    "Delete one to add another."
+                ),
+            ) from exc
+        log.info("loaded precomputed sample (%s chunks)", document.chunk_count)
+        return _out(document)
     if not SAMPLE_PATH.is_file():
         raise HTTPException(status_code=500, detail="The sample document is missing on the server.")
     _require_model(request)

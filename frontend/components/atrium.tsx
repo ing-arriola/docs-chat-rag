@@ -244,7 +244,8 @@ export function Atrium() {
 
   const modelLoading = link.kind === "ready" && link.model === "loading";
   const serverReady = link.kind === "ready" && !modelLoading;
-  const blocked = !serverReady || uploading || documents.length === 0 || library !== "ready";
+  const canIndex = link.kind !== "waking" && link.kind !== "model-error";
+  const blocked = !serverReady || uploading || documents.length === 0;
   const status = statusCopy(link);
 
   let placeholder = "Ask about your documents";
@@ -275,7 +276,7 @@ export function Atrium() {
         onDelete={(id) => void handleDelete(id)}
         onNewSession={handleNewSession}
         inputRef={fileRef}
-        canIndex={serverReady}
+        canIndex={canIndex}
       />
       <section className="relative flex min-w-0 flex-1 flex-col">
         <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_at_top,var(--glow),transparent_68%)]" />
@@ -329,11 +330,10 @@ export function Atrium() {
         <ChatThread
           messages={messages}
           documents={documents}
-          library={library}
           onPrompt={(prompt) => void send(prompt)}
           onSample={() => void handleSample()}
           onBrowse={() => fileRef.current?.click()}
-          canIndex={serverReady}
+          canIndex={canIndex}
         />
         <div className="relative shrink-0 px-4 pb-4 md:px-6">
           <div className="mx-auto w-full max-w-[42rem]">

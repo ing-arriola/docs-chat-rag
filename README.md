@@ -88,7 +88,7 @@ cp .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
-The first startup loads `BAAI/bge-small-en-v1.5` through fastembed (ONNX, no PyTorch). `/health` responds before that finishes; `model` moves from `loading` to `ready`. Embeddings run one batch of 16 at a time, in-process, so a free Render instance (512 MB) has room to spare. A local run that loaded the model, indexed the sample note, and embedded a question peaked at 391 MB RSS.
+The first startup loads `BAAI/bge-small-en-v1.5` through fastembed (ONNX, no PyTorch). `/health` responds before that finishes; `model` moves from `loading` to `ready`. Embeddings run one batch of 16 at a time, in-process, so a free Render instance (512 MB) has room to spare. A local run that loaded the model, indexed the sample note, and embedded a question peaked at 391 MB RSS. The sample note's vectors are precomputed, so loading it does not embed on the free CPU. A request waits a few seconds for Neon to wake instead of returning 503.
 
 Frontend, from `frontend/`:
 

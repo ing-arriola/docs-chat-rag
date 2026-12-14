@@ -10,7 +10,6 @@ import type { ChatMessage, LibraryDocument } from "@/lib/types";
 type ChatThreadProps = {
   messages: ChatMessage[];
   documents: LibraryDocument[];
-  library: "pending" | "loading" | "ready";
   onPrompt: (prompt: string) => void;
   onSample: () => void;
   onBrowse: () => void;
@@ -20,7 +19,6 @@ type ChatThreadProps = {
 export function ChatThread({
   messages,
   documents,
-  library,
   onPrompt,
   onSample,
   onBrowse,
@@ -42,7 +40,6 @@ export function ChatThread({
       <div className="mx-auto flex w-full max-w-[42rem] flex-col px-4 py-8 md:px-6">
         {messages.length === 0 ? (
           <EmptyState
-            library={library}
             hasDocuments={documents.length > 0}
             hasSample={hasSample}
             onPrompt={onPrompt}
@@ -84,7 +81,6 @@ export function ChatThread({
 }
 
 function EmptyState({
-  library,
   hasDocuments,
   hasSample,
   onPrompt,
@@ -92,7 +88,6 @@ function EmptyState({
   onBrowse,
   canIndex,
 }: {
-  library: ChatThreadProps["library"];
   hasDocuments: boolean;
   hasSample: boolean;
   onPrompt: (prompt: string) => void;
@@ -100,16 +95,6 @@ function EmptyState({
   onBrowse: () => void;
   canIndex: boolean;
 }) {
-  if (library !== "ready") {
-    return (
-      <div className="space-y-3 pt-16" aria-hidden>
-        <div className="h-4 w-2/3 rounded bg-wash" />
-        <div className="h-4 w-1/2 rounded bg-wash" />
-        <div className="h-4 w-3/5 rounded bg-wash" />
-      </div>
-    );
-  }
-
   if (!hasDocuments) {
     return (
       <div className="mx-auto max-w-md pt-16 text-center md:pt-24">

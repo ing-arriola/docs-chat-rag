@@ -79,44 +79,67 @@ export async function getHealth(signal?: AbortSignal): Promise<Health> {
   return (await response.json()) as Health;
 }
 
+async function withTransientRetry<T>(run: () => Promise<T>): Promise<T> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      last = error;
+      const retry = error instanceof ApiError && error.status === 503 && attempt < 3;
+      if (!retry) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
+
 export async function listDocuments(): Promise<LibraryDocument[]> {
-  const response = await fetch(`${apiBase()}/documents`, {
-    headers: sessionHeaders(),
-    cache: "no-store",
+  return withTransientRetry(async () => {
+    const response = await fetch(`${apiBase()}/documents`, {
+      headers: sessionHeaders(),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new ApiError(response.status, await readError(response));
+    const rows = (await response.json()) as DocumentJson[];
+    return rows.map(mapDocument);
   });
-  if (!response.ok) throw new ApiError(response.status, await readError(response));
-  const rows = (await response.json()) as DocumentJson[];
-  return rows.map(mapDocument);
 }
 
 export async function uploadDocument(file: File): Promise<LibraryDocument> {
-  const body = new FormData();
-  body.append("file", file);
-  const response = await fetch(`${apiBase()}/documents`, {
-    method: "POST",
-    headers: sessionHeaders(),
-    body,
+  return withTransientRetry(async () => {
+    const body = new FormData();
+    body.append("file", file);
+    const response = await fetch(`${apiBase()}/documents`, {
+      method: "POST",
+      headers: sessionHeaders(),
+      body,
+    });
+    if (!response.ok) throw new ApiError(response.status, await readError(response));
+    return mapDocument((await response.json()) as DocumentJson);
   });
-  if (!response.ok) throw new ApiError(response.status, await readError(response));
-  return mapDocument((await response.json()) as DocumentJson);
 }
 
 export async function loadSample(): Promise<LibraryDocument> {
-  const response = await fetch(`${apiBase()}/documents/sample`, {
-    method: "POST",
-    headers: sessionHeaders(),
+  return withTransientRetry(async () => {
+    const response = await fetch(`${apiBase()}/documents/sample`, {
+      method: "POST",
+      headers: sessionHeaders(),
+    });
+    if (!response.ok) throw new ApiError(response.status, await readError(response));
+    return mapDocument((await response.json()) as DocumentJson);
   });
-  if (!response.ok) throw new ApiError(response.status, await readError(response));
-  return mapDocument((await response.json()) as DocumentJson);
 }
 
 export async function deleteDocument(id: string): Promise<void> {
-  const response = await fetch(`${apiBase()}/documents/${id}`, {
-    method: "DELETE",
-    headers: sessionHeaders(),
+  return withTransientRetry(async () => {
+    const response = await fetch(`${apiBase()}/documents/${id}`, {
+      method: "DELETE",
+      headers: sessionHeaders(),
+    });
+    if (response.status === 204) return;
+    throw new ApiError(response.status, await readError(response));
   });
-  if (response.status === 204) return;
-  throw new ApiError(response.status, await readError(response));
 }
 
 export type ChatEvent =
@@ -152,23 +175,30 @@ export async function streamChat(
   onEvent: (event: ChatEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`${apiBase()}/chat`, {
-    method: "POST",
-    headers: sessionHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      message,
-      history: history.slice(-8).map((turn) => ({
-        role: turn.role,
-        content: turn.content.slice(0, 4000),
-      })),
-    }),
-    signal,
-    cache: "no-store",
+  const response = await withTransientRetry(async () => {
+    const res = await fetch(`${apiBase()}/chat`, {
+      method: "POST",
+      headers: sessionHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        message,
+        history: history.slice(-8).map((turn) => ({
+          role: turn.role,
+          content: turn.content.slice(0, 4000),
+        })),
+      }),
+      signal,
+      cache: "no-store",
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiError(res.status, await readError(res));
+    }
+    return res;
   });
-  if (!response.ok || !response.body) {
-    throw new ApiError(response.status, await readError(response));
+  const body = response.body;
+  if (!body) {
+    throw new ApiError(response.status, "Empty response.");
   }
-  const reader = response.body.getReader();
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   while (true) {

@@ -16,7 +16,7 @@ from app.deps import client_ip
 from app.embeddings import get_embeddings
 from app.rate_limit import IP_LIMIT, IP_WINDOW_SECONDS, ip_limiter
 from app.routes import chat, documents, health
-from app.store import close_pool, database_ready, delete_expired, init_pool, migrate
+from app.store import close_pool, database_ready, delete_expired, ensure_database
 
 settings = get_settings()
 log = logging.getLogger(__name__)
@@ -25,8 +25,7 @@ OPEN_PATHS = {"/", "/health", "/docs", "/openapi.json", "/redoc"}
 
 
 def _connect_database() -> None:
-    init_pool(settings.database_url)
-    migrate()
+    ensure_database(settings.database_url)
 
 
 async def _warm_model(app: FastAPI) -> None:
