@@ -1,0 +1,13 @@
+# Netlify builds the Next.js app from the frontend package.
+# The official Next.js runtime (@netlify/plugin-nextjs) is installed by Netlify
+# during the build. Do not pin it; Netlify keeps the adapter current.
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
