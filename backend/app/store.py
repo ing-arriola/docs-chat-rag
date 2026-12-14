@@ -6,6 +6,7 @@ import logging
 from typing import Protocol
 from uuid import UUID, uuid4
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -102,6 +103,10 @@ def init_pool(database_url: str) -> None:
         min_size=1,
         max_size=4,
         timeout=20,
+        # Neon closes idle sockets. Recycle them first, and ping before checkout.
+        max_idle=60,
+        max_lifetime=10 * 60,
+        check=ConnectionPool.check_connection,
         kwargs={"prepare_threshold": None, "connect_timeout": 10},
         configure=_configure,
         open=True,
@@ -312,6 +317,15 @@ def search(
 
 
 def delete_expired(ttl_hours: int) -> int:
+    try:
+        return _delete_expired(ttl_hours)
+    except (psycopg.OperationalError, psycopg.InterfaceError):
+        # The pooled connection can already be closed when this runs after a long idle.
+        log.warning("session cleanup lost its database connection; retrying")
+        return _delete_expired(ttl_hours)
+
+
+def _delete_expired(ttl_hours: int) -> int:
     with _connection() as conn:
         cur = conn.execute(
             "DELETE FROM sessions WHERE last_seen_at < now() - make_interval(hours => %s)",
