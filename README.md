@@ -23,7 +23,7 @@ The YAML block above is the Hugging Face Space config. This repository is the so
 - Upload PDF, `.txt`, and `.md` files (8 MB by default, 15 documents per session, 400 chunks per file, 200 PDF pages).
 - Chunk, embed, and store passages in Neon Postgres with pgvector.
 - Embeddings run in the API process with `BAAI/bge-small-en-v1.5` (384 dimensions). No hosted embedding API.
-- Answers stream over server-sent events from a LangChain LCEL chain. Groq serves `llama-3.3-70b-versatile` unless `GROQ_MODEL` overrides it.
+- Answers stream over server-sent events from a LangChain LCEL chain. Groq serves `openai/gpt-oss-120b` unless `GROQ_MODEL` overrides it.
 - The prompt may use only the retrieved passages and has to say when it does not know.
 - Citations show the file and page or chunk. The snippet expands in place.
 - A browser session id in `localStorage` is sent as `X-Session-Id`. Visitors do not see each other's files. Idle sessions are deleted after 24 hours.
@@ -40,7 +40,7 @@ flowchart LR
   browser["Next.js on Netlify"]
   api["FastAPI on a Hugging Face Space"]
   neon["Neon Postgres + pgvector"]
-  groq["Groq llama-3.3-70b-versatile"]
+  groq["Groq openai/gpt-oss-120b"]
   browser -->|"REST + SSE, X-Session-Id"| api
   api -->|"bge-small-en-v1.5, local CPU"| api
   api -->|"session-scoped chunks"| neon
@@ -138,7 +138,7 @@ docker run --env-file backend/.env -p 7860:7860 atrium-api
 | `GROQ_API_KEY` | yes | Groq API key. Store it as a Space secret. |
 | `DATABASE_URL` | yes | Neon connection string. Store it as a Space secret. Include `sslmode=require`. |
 | `ALLOWED_ORIGINS` | yes | Comma-separated browser origins. Include the Netlify URL. No wildcard. |
-| `GROQ_MODEL` | no | Defaults to `llama-3.3-70b-versatile`. See the note below. |
+| `GROQ_MODEL` | no | Defaults to `openai/gpt-oss-120b`, which works on a free Groq key. |
 | `SESSION_TTL_HOURS` | no | Defaults to 24. Clamped between 1 and 720. |
 | `MAX_UPLOAD_MB` | no | Defaults to 8. Clamped between 1 and 20. |
 
@@ -152,13 +152,7 @@ docker run --env-file backend/.env -p 7860:7860 atrium-api
 
 ### Groq model
 
-The code calls `llama-3.3-70b-versatile`, as specified. Groq shut that model down for free and developer keys on 16 August 2026. Enterprise keys on a committed contract can still use it. For a free key, set:
-
-```text
-GROQ_MODEL=openai/gpt-oss-120b
-```
-
-`qwen/qwen3.6-27b` is the other replacement Groq lists. The chain does not change.
+The default is `openai/gpt-oss-120b`. Groq retired `llama-3.3-70b-versatile` for free and developer keys on 16 August 2026, so a free key works without an extra setting. Set `GROQ_MODEL` if you want a different id, such as `qwen/qwen3.6-27b`.
 
 ## Deploy
 
@@ -170,7 +164,7 @@ Create a project and copy the connection string. Neon already offers pgvector. T
 
 Create a Docker Space from this repository, or let the README front matter set `sdk: docker` and `app_port: 7860`. The root `Dockerfile` is what the Space builds. It runs as uid 1000, listens on 7860, and downloads `BAAI/bge-small-en-v1.5` at image build time so a cold start does not fetch weights.
 
-In Space settings, add `GROQ_API_KEY`, `DATABASE_URL`, and `ALLOWED_ORIGINS`. Add `GROQ_MODEL` if the key is not an enterprise key. The CPU Basic hardware tier is enough. The first build is slow because the CPU torch wheel and the embedding model are part of the image.
+In Space settings, add `GROQ_API_KEY`, `DATABASE_URL`, and `ALLOWED_ORIGINS`. The CPU Basic hardware tier is enough. The first build is slow because the CPU torch wheel and the embedding model are part of the image.
 
 ### 3. Netlify
 

@@ -4,7 +4,7 @@ from app.embeddings import EMBEDDING_DIM, EMBEDDING_MODEL, QUERY_PROMPT
 
 def test_default_llm_is_the_requested_groq_model(monkeypatch):
     monkeypatch.delenv("GROQ_MODEL", raising=False)
-    assert Settings().groq_model == "llama-3.3-70b-versatile"
+    assert Settings().groq_model == "openai/gpt-oss-120b"
 
 
 def test_embedding_contract():

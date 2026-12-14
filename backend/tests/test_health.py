@@ -12,7 +12,7 @@ def test_health_is_alive_without_keys(client):
     assert body["database"] == "skipped"
     assert body["model"] == "skipped"
     assert body["embedding_model"] == "BAAI/bge-small-en-v1.5"
-    assert body["llm"] == "llama-3.3-70b-versatile"
+    assert body["llm"] == "openai/gpt-oss-120b"
 
 
 def test_documents_require_a_session_and_a_database(client):

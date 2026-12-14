@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeSync } from "@/components/theme-toggle";
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
     "A minimalist RAG demo. Upload a PDF or note and ask questions grounded in that file, with citations.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
