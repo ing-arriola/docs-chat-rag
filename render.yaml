@@ -1,0 +1,19 @@
+# Render Blueprint. Free web services sleep after about 15 minutes idle.
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: atrium-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b

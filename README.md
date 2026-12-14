@@ -1,18 +1,8 @@
----
-title: Atrium
-emoji: 📖
-colorFrom: gray
-colorTo: indigo
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # Atrium
 
 A minimalist RAG app for chatting with your own documents. It is a portfolio project for a senior full-stack and AI engineer: session-scoped retrieval, local embeddings, streaming answers, and citations.
 
-The YAML block above is the Hugging Face Space config. This repository is the source for both that Space (Docker, port 7860) and the Netlify site.
+The API is a Docker web service on Render's free plan. The site is Next.js on Netlify.
 
 ![Empty library](docs/screenshots/empty.png)
 
@@ -28,7 +18,7 @@ The YAML block above is the Hugging Face Space config. This repository is the so
 - Citations show the file and page or chunk. The snippet expands in place.
 - A browser session id in `localStorage` is sent as `X-Session-Id`. Visitors do not see each other's files. Idle sessions are deleted after 24 hours.
 - A bundled field note, Harbor & Pine, loads in one click so the demo works before anyone uploads.
-- `/health` stays up while the embedding model and database finish starting. The UI polls it and explains a cold Hugging Face Space (about a minute) instead of failing silently.
+- `/health` stays up while the embedding model and database finish starting. The UI polls it and explains a cold Render service (about a minute) instead of failing silently.
 - CORS is limited to `ALLOWED_ORIGINS`. A per-IP window and stricter per-session chat and upload windows back off noisy clients.
 
 Sessions are unauthenticated. The id is an unguessable capability stored in the browser, not an account. Do not upload secrets. Nothing is encrypted at rest beyond what Neon provides.
@@ -38,7 +28,7 @@ Sessions are unauthenticated. The id is an unguessable capability stored in the 
 ```mermaid
 flowchart LR
   browser["Next.js on Netlify"]
-  api["FastAPI on a Hugging Face Space"]
+  api["FastAPI on Render"]
   neon["Neon Postgres + pgvector"]
   groq["Groq openai/gpt-oss-120b"]
   browser -->|"REST + SSE, X-Session-Id"| api
@@ -70,7 +60,8 @@ Retrieval is explicit SQL so a session filter, a delete, and a citation all shar
 ```text
 backend/          FastAPI app, tests, Dockerfile, sample note
 frontend/         Next.js App Router app
-Dockerfile        Hugging Face build (context is the repo root)
+Dockerfile        Render image (context is the repo root, listens on $PORT)
+render.yaml       Render Blueprint, free web service
 netlify.toml      base = frontend, official Next.js runtime
 .github/workflows/ci.yml
 ```
@@ -91,14 +82,13 @@ Backend, from `backend/`:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 cp .env.example .env
 # set GROQ_API_KEY and DATABASE_URL
 uvicorn app.main:app --reload --port 8000
 ```
 
-The first startup loads `BAAI/bge-small-en-v1.5` into memory. `/health` responds before that finishes; `model` moves from `loading` to `ready`.
+The first startup loads `BAAI/bge-small-en-v1.5` through fastembed (ONNX, no PyTorch). `/health` responds before that finishes; `model` moves from `loading` to `ready`. Embeddings run one batch of 16 at a time, in-process, so a free Render instance (512 MB) has room to spare. A local run that loaded the model, indexed the sample note, and embedded a question peaked at 391 MB RSS.
 
 Frontend, from `frontend/`:
 
@@ -120,25 +110,26 @@ pytest
 
 Set `DATABASE_URL` to a disposable pgvector database to also run the storage round trip. That test deletes expired sessions in the database it is pointed at, so do not point it at a database you care about.
 
-Optional image, same as the Space:
+Optional image, same as Render. It listens on `$PORT`, or 10000 when that variable is unset:
 
 ```bash
 docker build -t atrium-api .
-docker run --env-file backend/.env -p 7860:7860 atrium-api
+docker run --env-file backend/.env -p 10000:10000 atrium-api
 ```
 
 `backend/Dockerfile` is the same image with the backend directory as the build context: `docker build -t atrium-api backend`.
 
 ## Environment variables
 
-### API (Hugging Face Space)
+### API (Render)
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `GROQ_API_KEY` | yes | Groq API key. Store it as a Space secret. |
-| `DATABASE_URL` | yes | Neon connection string. Store it as a Space secret. Include `sslmode=require`. |
+| `GROQ_API_KEY` | yes | Groq API key. Enter it in the Render dashboard (`sync: false` in the blueprint). |
+| `DATABASE_URL` | yes | Neon connection string. Enter it in the dashboard. Include `sslmode=require`. |
 | `ALLOWED_ORIGINS` | yes | Comma-separated browser origins. Include the Netlify URL. No wildcard. |
-| `GROQ_MODEL` | no | Defaults to `openai/gpt-oss-120b`, which works on a free Groq key. |
+| `GROQ_MODEL` | no | Blueprint sets `openai/gpt-oss-120b`, which works on a free Groq key. |
+| `PORT` | no | Render sets this. The image defaults to 10000 when it is unset. |
 | `SESSION_TTL_HOURS` | no | Defaults to 24. Clamped between 1 and 720. |
 | `MAX_UPLOAD_MB` | no | Defaults to 8. Clamped between 1 and 20. |
 
@@ -146,7 +137,7 @@ docker run --env-file backend/.env -p 7860:7860 atrium-api
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_API_URL` | yes | Public origin of the Space, no trailing slash. It is inlined at build time. Redeploy after changing it. |
+| `NEXT_PUBLIC_API_URL` | yes | Public origin of the Render service, no trailing slash. It is inlined at build time. Redeploy after changing it. |
 
 `NEXT_PUBLIC_API_URL` defaults to `http://localhost:8000` when unset, which is what local `npm run dev` expects.
 
@@ -160,19 +151,24 @@ The default is `openai/gpt-oss-120b`. Groq retired `llama-3.3-70b-versatile` for
 
 Create a project and copy the connection string. Neon already offers pgvector. The API runs `CREATE EXTENSION IF NOT EXISTS vector` and creates `sessions`, `documents`, and `chunks` on startup. Use the direct connection string for this long-running process. Prepared statements are disabled in the pool so a pooled Neon URL also works.
 
-### 2. Hugging Face Space
+### 2. Render
 
-Create a Docker Space from this repository, or let the README front matter set `sdk: docker` and `app_port: 7860`. The root `Dockerfile` is what the Space builds. It runs as uid 1000, listens on 7860, and downloads `BAAI/bge-small-en-v1.5` at image build time so a cold start does not fetch weights.
+[New Blueprint Instance](https://render.com/deploy) from this repository, or create a Blueprint manually. `render.yaml` defines one free Docker web service:
 
-In Space settings, add `GROQ_API_KEY`, `DATABASE_URL`, and `ALLOWED_ORIGINS`. The CPU Basic hardware tier is enough. The first build is slow because the CPU torch wheel and the embedding model are part of the image.
+- `dockerfilePath` is the repo-root `Dockerfile`. The image has no PyTorch. It downloads `BAAI/bge-small-en-v1.5` at build time into the fastembed cache.
+- The process listens on `$PORT` (Render injects it) with one worker and a concurrency cap of 4.
+- `healthCheckPath` is `/health`. That route returns 200 as soon as the process is serving, including while the model or database is still starting.
+- The free instance sleeps after about 15 minutes without traffic. The first request after that takes about a minute. The site explains that while it polls `/health`.
+
+When Render asks for environment variables, set `GROQ_API_KEY`, `DATABASE_URL`, and `ALLOWED_ORIGINS`. The blueprint already sets `GROQ_MODEL=openai/gpt-oss-120b`. You can leave `ALLOWED_ORIGINS` as `http://localhost:3000` until the Netlify URL exists, then add that origin and redeploy.
 
 ### 3. Netlify
 
-Import the same repository. `netlify.toml` sets `base = "frontend"`, the build command, and the official `@netlify/plugin-nextjs` runtime. Do not pin that plugin; Netlify updates it. Set `NEXT_PUBLIC_API_URL` to the Space origin, for example `https://your-name-atrium.hf.space`, before the first production build.
+Import the same repository. `netlify.toml` sets `base = "frontend"`, the build command, and the official `@netlify/plugin-nextjs` runtime. Do not pin that plugin; Netlify updates it. Set `NEXT_PUBLIC_API_URL` to the Render origin, for example `https://atrium-api.onrender.com`, before the first production build.
 
 ### 4. Close the loop
 
-Put the Netlify origin into `ALLOWED_ORIGINS` and restart the Space. A request from the site fails the browser preflight until that origin is listed. Local development is already allowed when the value includes `http://localhost:3000`.
+Put the Netlify origin into `ALLOWED_ORIGINS` and redeploy the Render service. A request from the site fails the browser preflight until that origin is listed. Local development is already allowed when the value includes `http://localhost:3000`.
 
 ## API
 
