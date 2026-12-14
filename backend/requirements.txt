@@ -10,5 +10,4 @@ pgvector>=0.3.6,<1
 langchain-core>=0.3.60,<0.4
 langchain-text-splitters>=0.3.4,<0.4
 langchain-groq>=0.2.5,<1
-langchain-huggingface>=0.1.2,<2
-sentence-transformers>=3.3.0,<6
+fastembed>=0.6.0,<1

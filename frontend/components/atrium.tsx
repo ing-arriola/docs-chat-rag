@@ -282,7 +282,7 @@ export function Atrium() {
         {link.kind === "waking" ? (
           <Notice
             title="The server is waking up."
-            body="This demo runs on a free CPU instance that sleeps when idle, so the first response can take about a minute."
+            body="This demo runs on a free web service that sleeps after about 15 minutes idle, so the first response can take about a minute."
           />
         ) : null}
         {link.kind === "database" ? (
@@ -294,7 +294,7 @@ export function Atrium() {
         {link.kind === "model-error" ? (
           <Notice
             title="The embedding model did not load."
-            body="The Space is awake, but local embeddings are unavailable. Check the Space logs and rebuild if the model cache is missing."
+            body="The service is awake, but local embeddings are unavailable. Check the service logs and rebuild if the model cache is missing."
           />
         ) : null}
         <header className="relative flex h-14 shrink-0 items-center justify-between border-b border-line px-3 md:px-5">

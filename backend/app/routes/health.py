@@ -1,4 +1,4 @@
-"""Liveness for the browser and for Hugging Face."""
+"""Liveness for the browser and for Render's health check."""
 
 from __future__ import annotations
 

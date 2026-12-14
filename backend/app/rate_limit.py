@@ -1,6 +1,6 @@
 """Small in-memory sliding window limiter.
 
-One Hugging Face Space replica is a single process, so a process-local
+Render's free instance is one process, so a process-local
 window is enough to blunt accidental loops and casual abuse.
 """
 
