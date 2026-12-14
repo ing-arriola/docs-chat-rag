@@ -7,7 +7,7 @@ from fastapi import Header, HTTPException
 from app.config import get_settings
 from app.files import valid_session_id
 from app.rate_limit import CHAT_LIMIT, UPLOAD_LIMIT, route_limiter
-from app.store import database_ready, touch_session
+from app.store import ensure_database, touch_session
 
 settings = get_settings()
 
@@ -31,9 +31,11 @@ def require_session(x_session_id: str | None = Header(default=None)) -> str:
 
 
 def _ensure_database(session_id: str) -> str:
-    if settings.atrium_testing or not database_ready():
+    if settings.atrium_testing:
         raise HTTPException(status_code=503, detail="The database is not ready yet.")
     try:
+        # Neon free compute may be suspended. Wait here instead of failing the click.
+        ensure_database(settings.database_url)
         touch_session(session_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="The database is not ready yet.") from exc

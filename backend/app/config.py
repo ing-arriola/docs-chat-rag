@@ -11,6 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_FILENAME = "harbor-and-pine.md"
 SAMPLE_PATH = BACKEND_ROOT / "sample_docs" / SAMPLE_FILENAME
+SAMPLE_VECTORS_PATH = BACKEND_ROOT / "sample_docs" / "harbor-and-pine.embeddings.json"
 
 
 class Settings(BaseSettings):
