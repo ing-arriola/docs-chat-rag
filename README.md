@@ -158,7 +158,7 @@ Create a project and copy the connection string. Neon already offers pgvector. T
 - `dockerfilePath` is the repo-root `Dockerfile`. The image has no PyTorch. It downloads `BAAI/bge-small-en-v1.5` at build time into the fastembed cache.
 - The process listens on `$PORT` (Render injects it) with one worker and a concurrency cap of 4.
 - `healthCheckPath` is `/health`. That route returns 200 as soon as the process is serving, including while the model or database is still starting.
-- The free instance sleeps after about 15 minutes without traffic. The first request after that takes about a minute. The site explains that while it polls `/health`.
+- The free instance sleeps after about 15 minutes without traffic. The first request after that takes about a minute. The site explains that while it polls `/health`. A Netlify scheduled function pings `/health` every 10 minutes so the instance stays awake.
 
 When Render asks for environment variables, set `GROQ_API_KEY`, `DATABASE_URL`, and `ALLOWED_ORIGINS`. The blueprint already sets `GROQ_MODEL=openai/gpt-oss-120b`. You can leave `ALLOWED_ORIGINS` as `http://localhost:3000` until the Netlify URL exists, then add that origin and redeploy.
 
