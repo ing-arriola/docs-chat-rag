@@ -10,6 +10,7 @@ import { useSlowPending } from "@/lib/activity";
 import { ApiError, deleteDocument, getHealth, listDocuments, loadSample, streamChat, uploadDocument } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { apiHost } from "@/lib/format";
+import { useReachability } from "@/lib/reachability";
 import { isAcceptedFile } from "@/lib/sample";
 import {
   chatStorageKey,
@@ -19,7 +20,7 @@ import {
   replaceSessionId,
   writeStoredMessages,
 } from "@/lib/session";
-import type { ChatMessage, LinkState, LibraryDocument } from "@/lib/types";
+import type { ChatMessage, Health, LibraryDocument } from "@/lib/types";
 
 export function Atrium() {
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
@@ -28,7 +29,8 @@ export function Atrium() {
   const [liveMessages, setLiveMessages] = useState<ChatMessage[] | null>(null);
   const messages = liveMessages ?? storedMessages;
   const [draft, setDraft] = useState("");
-  const [link, setLink] = useState<LinkState>({ kind: "connecting" });
+  const [health, setHealth] = useState<Health | null>(null);
+  const reach = useReachability();
   const [docsError, setDocsError] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -50,7 +52,7 @@ export function Atrium() {
   useEffect(() => {
     let cancelled = false;
     let timer = 0;
-    let failures = 0;
+    let active: AbortController | null = null;
 
     const schedule = (delay: number) => {
       timer = window.setTimeout(() => void ping(), delay);
@@ -58,34 +60,25 @@ export function Atrium() {
 
     const ping = async () => {
       const controller = new AbortController();
-      // The probe only feeds the status dot. It must never give up early on a
-      // slow-but-working server, so the timeout is generous.
-      const timeout = window.setTimeout(() => controller.abort(), 30000);
+      active = controller;
+      // Render's free instance can take a minute to wake. Aborting sooner used
+      // to count as "unreachable" while upload and chat were already working.
+      const timeout = window.setTimeout(() => controller.abort(), 90000);
       try {
-        const health = await getHealth(controller.signal);
+        const next = await getHealth(controller.signal);
         if (cancelled) return;
-        failures = 0;
-        setMaxUploadMb(health.max_upload_mb);
-        setTtlHours(health.session_ttl_hours);
-        if (health.database === "error") {
-          setLink({ kind: "database" });
-          schedule(3000);
-          return;
-        }
-        if (health.model === "error") {
-          setLink({ kind: "model-error" });
-          schedule(5000);
-          return;
-        }
-        setLink({ kind: "ready", model: health.model });
-        schedule(health.model === "loading" ? 3000 : 30000);
+        setHealth(next);
+        setMaxUploadMb(next.max_upload_mb);
+        setTtlHours(next.session_ttl_hours);
+        schedule(next.model === "loading" ? 3000 : 30000);
       } catch {
+        // A missed probe changes nothing. Successful document and chat calls
+        // already mark the app online, and a probe we aborted is not an outage.
         if (cancelled) return;
-        failures += 1;
-        setLink(failures >= 2 ? { kind: "waking" } : { kind: "connecting" });
-        schedule(3000);
+        schedule(5000);
       } finally {
         window.clearTimeout(timeout);
+        if (active === controller) active = null;
       }
     };
 
@@ -93,14 +86,12 @@ export function Atrium() {
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      active?.abort();
     };
   }, []);
 
-  const online = link.kind === "ready";
-
   useEffect(() => {
-    // Load the library right away. Waiting for the health probe first is what
-    // used to leave the app unusable whenever the probe was slow.
+    // Load the library right away. The health probe must not gate or cancel it.
     let cancelled = false;
     listDocuments()
       .then((rows) => {
@@ -117,7 +108,7 @@ export function Atrium() {
     return () => {
       cancelled = true;
     };
-  }, [online, reloadToken]);
+  }, [reloadToken]);
 
   async function handleUpload(files: File[]) {
     setDocsError(null);
@@ -249,12 +240,12 @@ export function Atrium() {
     }
   }
 
-  const modelLoading = link.kind === "ready" && link.model === "loading";
+  const modelLoading = reach === "online" && health?.model === "loading";
   // Nothing here waits on the health probe. The server answers (or retries)
   // each request itself, so a slow probe can never lock the controls.
   const canIndex = true;
   const blocked = uploading || documents.length === 0;
-  const status = statusCopy(link);
+  const status = statusCopy(reach, health);
 
   let placeholder = "Ask about your documents";
   if (!documents.length) placeholder = "Add a document to ask a question";
@@ -285,27 +276,10 @@ export function Atrium() {
       />
       <section className="relative flex min-w-0 flex-1 flex-col">
         <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_at_top,var(--glow),transparent_68%)]" />
-        {slow ? (
+        {reach !== "online" && slow ? (
           <Notice
             title="Waiting for the server."
             body="This demo runs on a free web service that can sleep when idle, so a request can take up to a minute. You can keep using the page. This message goes away as soon as the server answers."
-          />
-        ) : link.kind === "waking" ? (
-          <Notice
-            title="Could not reach the server yet."
-            body="Atrium keeps retrying in the background. If this stays, check your connection or reload the page."
-          />
-        ) : null}
-        {link.kind === "database" ? (
-          <Notice
-            title="The API is up, but Postgres is not ready."
-            body="The free Neon database also sleeps. Atrium retries on its own. This usually clears within a minute."
-          />
-        ) : null}
-        {link.kind === "model-error" ? (
-          <Notice
-            title="The embedding model did not load."
-            body="The service is awake, but local embeddings are unavailable. Check the service logs and rebuild if the model cache is missing."
           />
         ) : null}
         <header className="relative flex h-14 shrink-0 items-center justify-between border-b border-line px-3 md:px-5">
@@ -329,7 +303,7 @@ export function Atrium() {
                   status.tone === "warn" && "bg-warn",
                   status.tone === "danger" && "bg-danger",
                   status.tone === "muted" && "bg-faint",
-                  status.tone !== "ok" && "pulse-dot",
+                  status.pulse && "pulse-dot",
                 )}
               />
               {status.label}
@@ -380,19 +354,14 @@ function Notice({ title, body }: { title: string; body: string }) {
   );
 }
 
-function statusCopy(link: LinkState): { label: string; tone: "ok" | "warn" | "muted" | "danger" } {
-  switch (link.kind) {
-    case "connecting":
-      return { label: "Connecting", tone: "muted" };
-    case "waking":
-      return { label: "Reconnecting", tone: "warn" };
-    case "database":
-      return { label: "Database waking", tone: "warn" };
-    case "model-error":
-      return { label: "Model unavailable", tone: "danger" };
-    case "ready":
-      return link.model === "loading"
-        ? { label: "Preparing model", tone: "warn" }
-        : { label: "Ready", tone: "ok" };
+function statusCopy(
+  reach: "unknown" | "online" | "offline",
+  health: Health | null,
+): { label: string; tone: "ok" | "warn" | "muted" | "danger"; pulse: boolean } {
+  if (reach === "online") {
+    if (health?.model === "loading") return { label: "Preparing model", tone: "muted", pulse: true };
+    return { label: "Ready", tone: "ok", pulse: false };
   }
+  if (reach === "offline") return { label: "Offline", tone: "muted", pulse: false };
+  return { label: "Connecting", tone: "muted", pulse: true };
 }

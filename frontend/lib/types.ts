@@ -33,10 +33,3 @@ export type Health = {
   max_upload_mb: number;
   session_ttl_hours: number;
 };
-
-export type LinkState =
-  | { kind: "connecting" }
-  | { kind: "waking" }
-  | { kind: "database" }
-  | { kind: "model-error" }
-  | { kind: "ready"; model: Health["model"] };
