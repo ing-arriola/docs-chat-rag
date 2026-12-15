@@ -1,4 +1,5 @@
 import { beginRequest } from "@/lib/activity";
+import { markOffline, markOnline } from "@/lib/reachability";
 import { getSessionId } from "@/lib/session";
 import type { ChatMessage, Citation, Health, LibraryDocument } from "@/lib/types";
 
@@ -75,14 +76,17 @@ function mapCitation(row: SourceJson): Citation {
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<Health> {
-  const done = beginRequest();
-  try {
-    const response = await fetch(`${apiBase()}/health`, { signal, cache: "no-store" });
-    if (!response.ok) throw new ApiError(response.status, "Health check failed");
-    return (await response.json()) as Health;
-  } finally {
-    done();
+  // Not tracked as a pending request. A slow probe must not raise the waiting
+  // banner, and a failed probe must not mark the app offline — chat and
+  // uploads are the proof that the API is up.
+  const response = await fetch(`${apiBase()}/health`, { signal, cache: "no-store" });
+  if (!response.ok) {
+    if (response.status < 500) markOnline();
+    throw new ApiError(response.status, "Health check failed");
   }
+  const health = (await response.json()) as Health;
+  markOnline();
+  return health;
 }
 
 const RETRY_BUDGET_MS = 60_000;
@@ -100,16 +104,33 @@ function isTransient(error: unknown): boolean {
   return error instanceof TypeError;
 }
 
+function noteTerminal(error: unknown, startedAt: number, attempt: number): void {
+  if (isAbort(error)) return;
+  const gateway = error instanceof ApiError && (error.status === 502 || error.status === 503 || error.status === 504);
+  // The retry loop already ran. One dropped attempt is not an outage; giving
+  // up after another try is. Any other HTTP status means the server answered.
+  if ((error instanceof TypeError || gateway) && attempt > 0) {
+    markOffline(startedAt);
+    return;
+  }
+  if (error instanceof ApiError) markOnline();
+}
+
 async function withTransientRetry<T>(run: () => Promise<T>, options: { track?: boolean } = {}): Promise<T> {
   const done = options.track === false ? () => {} : beginRequest();
   const startedAt = Date.now();
   try {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await run();
+        const value = await run();
+        markOnline();
+        return value;
       } catch (error) {
         const wait = Math.min(500 * (attempt + 1), 4000);
-        if (!isTransient(error) || Date.now() - startedAt + wait > RETRY_BUDGET_MS) throw error;
+        if (!isTransient(error) || Date.now() - startedAt + wait > RETRY_BUDGET_MS) {
+          noteTerminal(error, startedAt, attempt);
+          throw error;
+        }
         await new Promise((resolve) => setTimeout(resolve, wait));
       }
     }
